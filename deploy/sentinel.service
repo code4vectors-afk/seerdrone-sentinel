@@ -1,0 +1,29 @@
+[Unit]
+Description=SeerDrone passive airspace awareness (receive only)
+Documentation=file:/opt/seerdrone-sentinel/docs/PI-NODE.md
+After=network-online.target bluetooth.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sentinel
+Group=sentinel
+WorkingDirectory=/opt/seerdrone-sentinel
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/opt/seerdrone-sentinel
+EnvironmentFile=-/etc/sentinel/sentinel.env
+ExecStart=/usr/bin/python3 -m sentinel.cli live --passive
+Restart=on-failure
+RestartSec=3
+# Exit 2 is a configuration refusal (missing topic, --control-radios).
+# Do not restart that in a loop. Exit 1 is a socket or interface that is
+# not ready yet; the other feeder may still be bringing monitor mode up.
+RestartPreventExitStatus=2
+# Read sockets only. CAP_NET_ADMIN is omitted on purpose: it can change
+# interface mode and channel, and this service must not.
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

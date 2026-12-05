@@ -1,0 +1,14 @@
+{
+  "lat": 0.0,
+  "lon": 0.0,
+  "radius_nm": 1.5,
+  "fence_name": "site",
+  "wifi_ifaces": ["wlan1", "wlan2"],
+  "ble_dev": "hci0",
+  "allow_ids": [],
+  "effector": "ntfy",
+  "ntfy": {
+    "server": "https://ntfy.sh",
+    "topic": "replace-with-unguessable-topic"
+  }
+}

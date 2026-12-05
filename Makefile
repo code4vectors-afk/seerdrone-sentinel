@@ -4,7 +4,7 @@ PY ?= python3
 .PHONY: help selftest test demo lint clean
 
 help:
-	@echo "make selftest   # 23 conformance + safety checks"
+	@echo "make selftest   # 24 conformance + safety checks"
 	@echo "make test       # pytest suite (includes C-library parity if built)"
 	@echo "make demo       # run all three synthetic scenarios"
 	@echo "make odid-ref   # build the normative C reference harness"

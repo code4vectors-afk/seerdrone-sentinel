@@ -132,7 +132,7 @@ def test_inside_fence_is_graded_and_scored():
 
 def test_simulated_tracks_are_physically_plausible():
     """The intruder scenario must not trip the anomaly detector on its own geometry."""
-    tr = Tracker([Fence("yard", 26.0922, -80.1167, 1.5)])
+    tr = Tracker([Fence("yard", 0.0, 0.0, 1.5)])
     out = sim.build_frames(sim.ScenarioConfig("intruder", steps=40))
     path = ROOT / "build" / "intruder-physics.jsonl"
     path.parent.mkdir(exist_ok=True)
@@ -146,7 +146,7 @@ def test_simulated_tracks_are_physically_plausible():
     assert track.spoof_suspect() is None, track.spoof_suspect()
     # and it must actually end up inside the fence
     last = track.last()
-    assert haversine_nm(26.0922, -80.1167, last.latitude, last.longitude) < 1.5
+    assert haversine_nm(0.0, 0.0, last.latitude, last.longitude) < 1.5
 
 
 def test_outside_fence_not_alerted():
@@ -221,7 +221,7 @@ def test_scenarios(tmp_path, scenario, expect_alert):
     n = sim.write_jsonl(str(out), sim.ScenarioConfig(scenario, steps=40))
     assert n > 0
     allow = ["1596F3D2A1B4C8E0"] if scenario == "patrol" else []
-    tr = Tracker([Fence("yard", 26.0922, -80.1167, 1.5)], allowlist=allow)
+    tr = Tracker([Fence("yard", 0.0, 0.0, 1.5)], allowlist=allow)
     alerts = []
     for frame in blobs.iter_frames(str(out)):
         tr.ingest(frame.messages, now=frame.ts)

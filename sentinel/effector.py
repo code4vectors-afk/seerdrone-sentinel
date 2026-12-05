@@ -1,14 +1,10 @@
 """Effector interface — cue only.
 
-This project contains NO transmit, jamming, spoofing, or command-injection code,
-and no adapter here can be enabled to produce RF. `cue()` hands a validated track
-to whatever the customer's authorized system consumes: a display, a case
-management queue, a sUAS mitigation system operated by trained personnel.
-
-The interface is deliberately narrow because the lawful sequence for any
-mitigation is (A) detect/identify/track -> (B) warn the operator -> (C)/(D)
-disrupt or seize control (6 U.S.C. 124n(b)(1)), and steps (B)-(D) belong to an
-agency with the statutory authority and the (d)(2) training -- not to a detector.
+SeerDrone is passive airspace awareness. ``cue()`` hands a graded track to
+a person: a display, a JSONL file, an HTTP endpoint, or a phone via ntfy.
+Nothing in this module transmits radio, and no effector can be pointed at
+a radio. A cue is advisory. The authorization record is required so every
+notification can be tied back to who allowed it and for how long.
 """
 from __future__ import annotations
 
@@ -18,6 +14,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import __version__
+
 
 class AuthorizationRequired(RuntimeError):
     """Raised when a cue is attempted without a recorded authority basis."""
@@ -26,7 +24,7 @@ class AuthorizationRequired(RuntimeError):
 @dataclass
 class Authorization:
     """Everything a real mitigation action must be able to point at afterwards."""
-    authority_basis: str          # e.g. "6 U.S.C. 124n(a)(2) + agency SOP 4.2"
+    authority_basis: str          # recorded reason this cue is allowed
     agency: str
     operator_id: str              # trained person on console
     range_control_officer: str    # for test ranges
@@ -65,6 +63,7 @@ class Cue:
     position: dict[str, float]
     range_nm: float
     bearing_deg: float
+    kind: str = ""
     emitted_at: float = field(default_factory=time.time)
 
     def to_json(self) -> str:
@@ -122,16 +121,133 @@ class WebhookEffector:
         _require(auth)
         req = urllib.request.Request(
             self.url, data=cue.to_json().encode(), method="POST",
-            headers={"Content-Type": "application/json", "User-Agent": "sentinel/1.0"})
+            headers={"Content-Type": "application/json",
+                     "User-Agent": f"sentinel/{__version__}"})
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             return {"sink": self.name, "status": resp.status}
 
 
-def build(spec: str) -> NullEffector | JsonlEffector | WebhookEffector:
+class NtfyEffector:
+    """POST a short alert to an ntfy topic.
+
+    The topic and server come from the ``ntfy:TOPIC`` spec, the environment,
+    or a config object, in that order for the topic. The server falls back
+    to ``https://ntfy.sh`` only after the environment and the config. A
+    bearer token is read from ``SENTINEL_NTFY_TOKEN`` and is never written
+    into the message body or the return value.
+
+    Grading, the allowlist, and the dedupe window all run before ``cue``
+    is called. This class does not decide that a track is worth a phone
+    notification; it only delivers the ones the tracker already emitted.
+    """
+
+    name = "ntfy"
+
+    def __init__(self, topic: str, server: str = "https://ntfy.sh",
+                 token: str | None = None, timeout: float = 5.0) -> None:
+        self.topic = _check_topic(topic)
+        self.server = _check_server(server)
+        self.token = token or None
+        self.timeout = timeout
+        self.url = self.server.rstrip("/") + "/" + self.topic
+
+    def cue(self, cue: Cue, auth: Authorization | None = None, opener=None) -> dict[str, Any]:
+        import urllib.request
+        _require(auth)
+        body = _ntfy_body(cue).encode("utf-8")
+        headers = {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Title": _header_text(
+                f"{cue.kind or 'ALERT'} {cue.uas_id} score {cue.threat_score}"),
+            "Priority": _ntfy_priority(cue.threat_score),
+            "Tags": "rotating_light" if cue.threat_score >= 80 else "warning",
+            "User-Agent": f"sentinel/{__version__}",
+        }
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        req = urllib.request.Request(self.url, data=body, method="POST", headers=headers)
+        open_url = opener or urllib.request.urlopen
+        with open_url(req, timeout=self.timeout) as resp:
+            return {"sink": self.name, "status": getattr(resp, "status", None),
+                    "topic": self.topic}
+
+
+def _check_topic(topic: str) -> str:
+    if not topic or len(topic) > 128:
+        raise ValueError("ntfy topic is required (SENTINEL_NTFY_TOPIC or ntfy:TOPIC)")
+    if any(ch in topic for ch in " /\r\n\t\\#?"):
+        raise ValueError("ntfy topic must be a single path segment")
+    return topic
+
+
+def _check_server(server: str) -> str:
+    if not server.startswith(("http://", "https://")):
+        raise ValueError("ntfy server must be http(s)")
+    if any(ch in server for ch in "\r\n\t "):
+        raise ValueError("ntfy server contains whitespace")
+    return server.rstrip("/")
+
+
+def _header_text(value: str, limit: int = 180) -> str:
+    cleaned = "".join(ch for ch in value if 32 <= ord(ch) < 127)
+    return (cleaned[:limit] or "alert")
+
+
+def _ntfy_priority(score: int) -> str:
+    if score >= 80:
+        return "5"
+    if score >= 50:
+        return "4"
+    return "3"
+
+
+def _ntfy_body(cue: Cue) -> str:
+    pos = cue.position or {}
+    label = cue.kind or "ALERT"
+    lines = [
+        f"{label} score {cue.threat_score}",
+        f"UAS {cue.uas_id}",
+        f"range {cue.range_nm} NM  bearing {cue.bearing_deg}",
+        "; ".join(cue.reasons),
+    ]
+    lat = pos.get("latitude")
+    lon = pos.get("longitude")
+    if isinstance(lat, float) and isinstance(lon, float):
+        lines.append(f"position {lat:.5f}, {lon:.5f}")
+    return "\n".join(lines)
+
+
+def ntfy_from_settings(spec: str, config: dict | None = None) -> NtfyEffector:
+    """Build an ntfy effector. Topic: spec, then env, then config.
+
+    A token key in ``config`` is refused. The token is environment-only.
+    """
+    raw = {}
+    if config:
+        raw = config.get("ntfy") or {}
+        if not isinstance(raw, dict):
+            raise ValueError("ntfy config must be an object")
+        secret = [key for key in ("token", "password", "bearer", "secret") if key in raw]
+        if secret:
+            raise ValueError(
+                "ntfy credentials belong in the environment, not the config "
+                f"({', '.join(secret)})")
+    explicit = spec.split(":", 1)[1] if spec.startswith("ntfy:") else ""
+    topic = explicit or os.environ.get("SENTINEL_NTFY_TOPIC") or raw.get("topic") or ""
+    server = os.environ.get("SENTINEL_NTFY_SERVER") or raw.get("server") or "https://ntfy.sh"
+    token = os.environ.get("SENTINEL_NTFY_TOKEN") or None
+    if token == "":
+        token = None
+    return NtfyEffector(str(topic), str(server), token)
+
+
+def build(spec: str, config: dict | None = None) -> NullEffector | JsonlEffector | WebhookEffector | NtfyEffector:
     if spec in ("", "null"):
         return NullEffector()
     if spec.startswith("jsonl:"):
         return JsonlEffector(spec.split(":", 1)[1])
+    if spec == "ntfy" or spec.startswith("ntfy:"):
+        return ntfy_from_settings(spec, config)
     if spec.startswith("http"):
         return WebhookEffector(spec)
     raise ValueError(f"unknown effector spec: {spec}")
