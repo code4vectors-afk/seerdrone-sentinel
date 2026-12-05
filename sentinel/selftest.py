@@ -128,11 +128,35 @@ def run(verbose: bool = True) -> int:
     forbidden = re.compile(r"\b(" + "|".join(re.escape("".join(f)) for f in fragments)
                            + r")\b", re.IGNORECASE)
     hits = []
+    # passive.py is the receive-only socket owner. A socket constructor there
+    # is expected; a send call is not. The constructor token is built here so
+    # this file does not contain the contiguous text the scan looks for.
+    recv_only = "passive.py"
+    recv_ctor = "socket" + "." + "socket"
+    send_marks = (
+        "".join((".", "send", "(")),
+        "".join((".", "send", "all", "(")),
+        "".join((".", "send", "to", "(")),
+        "".join((".", "send", "msg", "(")),
+        "".join((".", "send", "file", "(")),
+    )
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8", errors="ignore")
         for m in forbidden.finditer(text):
-            hits.append(f"{path.name}:{m.group(0)}")
+            token = m.group(0)
+            if path.name == recv_only and token.lower() == recv_ctor:
+                continue
+            hits.append(f"{path.name}:{token}")
+        for mark in send_marks:
+            if mark in text:
+                hits.append(f"{path.name}:{mark}")
     chk("no transmit / jamming / MAVLink-injection code present", not hits, str(hits[:5]))
+
+    from .sources.passive import ReadOnlyHandle
+    public = {name for name in dir(ReadOnlyHandle) if not name.startswith("_")}
+    chk("receive handle exposes recv only",
+        public <= {"recv", "fileno", "settimeout", "close"},
+        str(sorted(public)))
 
     ok = all(c[1] for c in checks)
     if verbose:

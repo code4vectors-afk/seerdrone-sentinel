@@ -27,8 +27,8 @@ from ..f3411 import (encode_basic_id, encode_location, encode_operator_id,
 @dataclass
 class ScenarioConfig:
     name: str
-    base_lat: float = 26.0922
-    base_lon: float = -80.1167     # Port Everglades reference point
+    base_lat: float = 0.0          # placeholder site, not a real deployment
+    base_lon: float = 0.0
     seed: int = 7
     steps: int = 40
     step_seconds: float = 0.5
@@ -65,7 +65,7 @@ def build_frames(cfg: ScenarioConfig) -> list[dict]:
                 encode_system(operator_latitude=cfg.base_lat + 0.0105,
                               operator_longitude=cfg.base_lon - 0.0038,
                               operator_alt_geo_m=3.0, timestamp_s=i),
-                encode_operator_id("BSO-UAS-014", op_id_type=0),
+                encode_operator_id("EXAMPLE-014", op_id_type=0),
                 encode_self_id("authorized patrol sweep", desc_type=0),
             ]
             emit(i, encode_pack(msgs), "c4:11:22:33:44:01", -58)
